@@ -32,6 +32,8 @@ infra           AWS 배포: template.yaml(CloudFormation), deploy.mjs, run.sh. z
 - 파라미터 바꾸기: `--param MemorySize=512`, `--param ReservedConcurrency=100`, `--param KillSwitchGbSeconds=10000`. 주지 않으면 스택의 기존 값을 쓴다.
 - **차단 스위치가 내렸을 때(메일 "pnu-web-usage-kill-switch" ALARM):** 웹 함수의 예약 동시 실행이 0이라 모든 요청이 거절된다. 원인(로그·급증)을 먼저 보고, 되살리기는 `F:\aws_cli\aws.exe lambda put-function-concurrency --function-name pnu-web --reserved-concurrent-executions 100 --region ap-northeast-2` 또는 다시 배포(템플릿 값으로 돌아간다). 경보가 아직 ALARM이면 다음 5분 지표에서 다시 내려가지 않게 원인부터 막는다.
 
+- **5xx 경보 메일(`pnu-web-5xx`, us-east-1, 이슈 #11):** CloudFront 접근 로그에서 5분 동안 5xx가 `Alert5xxThreshold`(기본 5)건 이상이면 메일, 정상으로 돌아오면 다시 메일. 받으면 아래 「CloudFront 접근 로그」의 5xx 원인 질의부터 본다. 차단 스위치가 내리면(안내 페이지 503) 이 경보도 함께 울린다. 기준 바꾸기 `--param Alert5xxThreshold=N`.
+
 ## 요청 통계 (CloudWatch Logs Insights, 로그 그룹 `/aws/lambda/pnu-web`, 7일 보관)
 
 웹 Lambda가 요청마다 `{"log":"access","m","p","s","ms","ip","ua"}` 한 줄을 남긴다(`infra/access-log.cjs`, 쿼리 문자열은 남기지 않는다). CloudFront 캐시에서 끝난 요청(정적 파일·타일)은 Lambda에 오지 않아 여기 없다.
