@@ -41,6 +41,13 @@ infra           AWS 배포: template.yaml(CloudFormation), deploy.mjs, run.sh. z
 - 시간대별: `filter log="access" | stats count(*) as n by bin(1h)`
 - IP·UA는 개인정보로 다룬다. 저장소·이슈에 그대로 옮기지 않는다.
 
+**CloudFront 접근 로그**(이슈 #15, 로그 그룹 `pnu-web-cloudfront-access`, **us-east-1**, 14일 보관): Lambda까지 오지 않은 요청도 남는다. 스택 `pnu-web-cf-logs`(`infra/cf-logs.yaml`), `deploy.mjs`가 함께 배포. 필드는 JSON(`c-ip`, `cs-method`, `cs-uri-stem`, `sc-status`, `cs(User-Agent)`(URL 인코딩), `x-edge-result-type` 등), 쿼리 문자열·Referer·쿠키는 남기지 않는다. 문지기가 끝낸 요청은 `x-edge-result-type`이 `FunctionGeneratedResponse`, POST 등은 `Error`/`InvalidRequestMethod`. 질의할 때 `--region us-east-1`, 필드 이름은 백틱으로 감싼다. 값이 모두 문자열이라 `sum(... >= 400)`은 안 되고 `like /^[45]/`로 센다(`filter`의 비교는 된다).
+
+- 결과 유형·코드별: ``stats count(*) as n by `x-edge-result-type`, `sc-status` | sort n desc``
+- 문지기가 거절한 요청: ``filter `x-edge-result-type` = "FunctionGeneratedResponse" and `sc-status` != "200" | stats count(*) as n by `cs-uri-stem`, `sc-status` | sort n desc | limit 30``
+- IP별(거절 포함): ``stats count(*) as n, sum(`sc-status` like /^[45]/) as err by `c-ip` | sort n desc | limit 20``
+- CloudFront 단계 5xx 원인: ``filter `sc-status` >= 500 | stats count(*) as n by `x-edge-detailed-result-type`, `cs-uri-stem` ``
+
 ## 의심 접속 차단 (이슈 #8)
 
 - **문지기 CloudFront Function `pnu-web-guard`**(`apps/web/cloudfront/guard.js`)가 기본 동작(페이지·API) 앞에서 `/`·`/api/analyze`와 GET·HEAD만 통과시키고 나머지는 Lambda 호출 없이 404·405로 끝낸다. **페이지·API 경로를 새로 만들면 `ALLOWED`에 넣는다.**
