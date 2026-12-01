@@ -1,0 +1,64 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  pnu-web CloudFront 접근 로그(표준 로그 v2 → CloudWatch Logs), 이슈 #15.
+  CloudFront 로그 전달은 us-east-1에서만 설정할 수 있어 본 스택(ap-northeast-2)과 따로 us-east-1 스택으로 둔다.
+  deploy.mjs가 본 스택 배포 뒤 배포 ID를 넘겨 함께 배포한다.
+
+Parameters:
+  DistributionId:
+    Type: String
+    AllowedPattern: "[A-Z0-9]+"
+  RetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [7, 14, 30]
+
+Resources:
+  AccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      # 이름은 [\w-]만 (CloudFront 문서)
+      LogGroupName: pnu-web-cloudfront-access
+      RetentionInDays: !Ref RetentionDays
+
+  AccessLogSource:
+    Type: AWS::Logs::DeliverySource
+    Properties:
+      Name: pnu-web-cloudfront
+      ResourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${DistributionId}
+      LogType: ACCESS_LOGS
+
+  AccessLogDestination:
+    Type: AWS::Logs::DeliveryDestination
+    Properties:
+      Name: pnu-web-cloudfront-cwl
+      DestinationResourceArn: !GetAtt AccessLogGroup.Arn
+      OutputFormat: json
+
+  AccessLogDelivery:
+    Type: AWS::Logs::Delivery
+    DependsOn: AccessLogSource
+    Properties:
+      DeliverySourceName: pnu-web-cloudfront
+      DeliveryDestinationArn: !GetAtt AccessLogDestination.Arn
+      # 쿼리 문자열(cs-uri-query)·Referer·쿠키·X-Forwarded-For는 남기지 않는다 — 조회 주소가 들어갈 수 있다(요청 로그와 같은 원칙)
+      RecordFields:
+        - date
+        - time
+        - x-edge-location
+        - c-ip
+        - c-country
+        - cs-method
+        - cs-uri-stem
+        - sc-status
+        - sc-bytes
+        - cs(User-Agent)
+        - x-edge-result-type
+        - x-edge-response-result-type
+        - x-edge-detailed-result-type
+        - time-taken
+        - cache-behavior-path-pattern
+
+Outputs:
+  LogGroup:
+    Value: !Ref AccessLogGroup

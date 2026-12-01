@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
  * pnu-web 배포: Lambda zip을 S3에 올리고 CloudFormation 스택(infra/template.yaml)을 만들거나 갱신한다.
+ * 이어서 us-east-1에 CloudFront 접근 로그 스택(infra/cf-logs.yaml, pnu-web-cf-logs)을 배포한다.
  *
  * 사용:
  *   node infra/deploy.mjs <lambda zip 경로> [--certificate-arn arn:...] [--param Key=Value ...] [--plan | --preview]
@@ -243,4 +244,26 @@ if (maintenanceBucket) {
     '--only-show-errors',
   ]);
   console.log(`안내 페이지 올림: s3://${maintenanceBucket}/maintenance.html`);
+}
+
+// CloudFront 접근 로그(이슈 #15): 로그 전달은 us-east-1에서만 설정되므로 따로 us-east-1 스택
+const distributionId = outputs.find((o) => o.OutputKey === 'DistributionId')?.OutputValue;
+if (distributionId) {
+  console.log('CloudFront 접근 로그 스택(us-east-1) 배포…');
+  run(
+    [
+      'cloudformation',
+      'deploy',
+      '--stack-name',
+      'pnu-web-cf-logs',
+      '--template-file',
+      path.join(import.meta.dirname, 'cf-logs.yaml'),
+      '--no-fail-on-empty-changeset',
+      '--tags',
+      'project=pnu-web',
+      '--parameter-overrides',
+      `DistributionId=${distributionId}`,
+    ],
+    { region: 'us-east-1', inherit: true },
+  );
 }
