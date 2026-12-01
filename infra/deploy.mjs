@@ -42,14 +42,18 @@ const ALLOWED_PARAMS = new Set([
   'GuardBlockHours',
   'GuardDryRun',
 ]);
-const extraParams = args.flatMap((a, i) => (a === '--param' && args[i + 1] ? [args[i + 1]] : []));
-for (const p of extraParams) {
+// us-east-1 접근 로그·5xx 경보 스택(infra/cf-logs.yaml)으로 가는 파라미터(이슈 #15, #11)
+const CF_LOGS_PARAMS = new Set(['RetentionDays', 'Alert5xxThreshold']);
+const allParams = args.flatMap((a, i) => (a === '--param' && args[i + 1] ? [args[i + 1]] : []));
+for (const p of allParams) {
   const name = p.split('=')[0] ?? '';
-  if (!ALLOWED_PARAMS.has(name) || !p.includes('=')) {
-    console.error(`--param은 ${[...ALLOWED_PARAMS].join('·')}=값만 받습니다: ${p}`);
+  if (!(ALLOWED_PARAMS.has(name) || CF_LOGS_PARAMS.has(name)) || !p.includes('=')) {
+    console.error(`--param은 ${[...ALLOWED_PARAMS, ...CF_LOGS_PARAMS].join('·')}=값만 받습니다: ${p}`);
     process.exit(2);
   }
 }
+const extraParams = allParams.filter((p) => ALLOWED_PARAMS.has(p.split('=')[0] ?? ''));
+const cfLogsParams = allParams.filter((p) => CF_LOGS_PARAMS.has(p.split('=')[0] ?? ''));
 // biome-ignore lint/suspicious/noUndeclaredEnvVars: turbo 태스크가 아닌 배포 스크립트
 const aws = process.env.AWS_CLI || 'aws';
 // biome-ignore lint/suspicious/noUndeclaredEnvVars: turbo 태스크가 아닌 배포 스크립트
@@ -263,6 +267,8 @@ if (distributionId) {
       'project=pnu-web',
       '--parameter-overrides',
       `DistributionId=${distributionId}`,
+      `AlarmEmail=${email}`,
+      ...cfLogsParams,
     ],
     { region: 'us-east-1', inherit: true },
   );
