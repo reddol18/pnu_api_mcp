@@ -120,7 +120,7 @@ Resources:
     Properties:
       FunctionName: pnu-web
       Description: pnu-web Next.js (Lambda Web Adapter)
-      Runtime: nodejs22.x
+      Runtime: nodejs24.x
       Architectures: [x86_64]
       Handler: run.sh
       MemorySize: !Ref MemorySize
@@ -418,7 +418,7 @@ Resources:
     Properties:
       FunctionName: pnu-web-kill-switch
       Description: 사용량 경보가 울리면 pnu-web의 예약 동시 실행을 0으로 내린다
-      Runtime: nodejs22.x
+      Runtime: nodejs24.x
       Architectures: [x86_64]
       Handler: index.handler
       MemorySize: 128
@@ -532,7 +532,7 @@ Resources:
     Properties:
       FunctionName: pnu-web-guard
       Description: 요청 로그에서 기준을 넘은 IP를 찾아 CloudFront 문지기 함수의 차단 목록을 갱신한다
-      Runtime: nodejs22.x
+      Runtime: nodejs24.x
       Architectures: [x86_64]
       Handler: index.handler
       MemorySize: 128
