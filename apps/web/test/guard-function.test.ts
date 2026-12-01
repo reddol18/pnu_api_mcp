@@ -80,6 +80,12 @@ describe('크롤러 정책 (#10)', () => {
     expect(get('/api/analyze', ua)).toMatchObject({ statusCode: 403 });
   });
 
+  it('외부 가동 확인(UptimeRobot)은 페이지만 통과, 조회는 403 (#12)', () => {
+    const ua = 'Mozilla/5.0+(compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)';
+    expect(passed(get('/', ua))).toBe(true);
+    expect(get('/api/analyze', ua)).toMatchObject({ statusCode: 403 });
+  });
+
   it.each([
     'Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)',
     'Mozilla/5.0 (compatible; SemrushBot/7~bl; +http://www.semrush.com/bot.html)',

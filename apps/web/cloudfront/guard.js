@@ -34,6 +34,8 @@ var CRAWLER_TOKENS = [
 // 실제 User-Agent 헤더에서 찾는 이름(대소문자 무시)
 var MAJOR_CRAWLER =
   /googlebot|bingbot|yeti|daumoa|applebot|gptbot|oai-searchbot|chatgpt-user|claudebot|claude-user|claude-searchbot/i;
+// 외부 가동 확인(이슈 #12): UptimeRobot은 "…UptimeRobot/2.0…" 꼴이라 아래 규칙에 걸린다 → 주요 크롤러처럼 / 만 통과
+var UPTIME_MONITOR = /uptimerobot/i;
 // 스스로 크롤러라고 밝힌 User-Agent: "XxxBot/1.0", "XxxBot;", "(compatible; ...; +https://...)" 꼴.
 // 그냥 "bot"을 찾으면 휴대폰 제조사 이름(CUBOT 등)까지 걸린다
 var SELF_DECLARED_BOT = /bot\/|bot;|bot\)|crawler|spider|slurp|\+https?:\/\//i;
@@ -69,7 +71,7 @@ function handler(event) {
   }
   if (!ALLOWED[request.uri]) return reject(404, 'Not Found');
   var ua = request.headers['user-agent'] ? request.headers['user-agent'].value : '';
-  var major = MAJOR_CRAWLER.test(ua);
+  var major = MAJOR_CRAWLER.test(ua) || UPTIME_MONITOR.test(ua);
   if (!major && SELF_DECLARED_BOT.test(ua)) return reject(403, 'Forbidden');
   if (major && request.uri !== '/') return reject(403, 'Forbidden');
   return request;
