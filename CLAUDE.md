@@ -34,6 +34,8 @@ infra           AWS 배포: template.yaml(CloudFormation), deploy.mjs, run.sh. z
 
 - **5xx 경보 메일(`pnu-web-5xx`, us-east-1, 이슈 #11):** CloudFront 접근 로그에서 5분 동안 5xx가 `Alert5xxThreshold`(기본 5)건 이상이면 메일, 정상으로 돌아오면 다시 메일. 받으면 아래 「CloudFront 접근 로그」의 5xx 원인 질의부터 본다. 차단 스위치가 내리면(안내 페이지 503) 이 경보도 함께 울린다. 기준 바꾸기 `--param Alert5xxThreshold=N`.
 
+- **외부 가동 확인(이슈 #12):** UptimeRobot(무료, 사용자 계정)이 5분마다 `HEAD /`를 확인하고 실패하면 메일. 계정 정보는 여기 적지 않는다. 문지기의 `UPTIME_MONITOR` 예외가 없으면 403으로 "Down"이 된다.
+
 ## 요청 통계 (CloudWatch Logs Insights, 로그 그룹 `/aws/lambda/pnu-web`, 7일 보관)
 
 웹 Lambda가 요청마다 `{"log":"access","m","p","s","ms","ip","ua"}` 한 줄을 남긴다(`infra/access-log.cjs`, 쿼리 문자열은 남기지 않는다). CloudFront 캐시에서 끝난 요청(정적 파일·타일)은 Lambda에 오지 않아 여기 없다.
