@@ -76,7 +76,8 @@ Resources:
     Properties:
       LogGroupName: !Ref AccessLogGroup
       # 필드 값이 문자열이라 "5*"로 맞춘다(test-metric-filter로 확인)
-      FilterPattern: '{ $.sc-status = "5*" }'
+      # 허용 안 된 메서드(POST 등) 거절은 403 → 안내 페이지 503으로 바뀌어 5xx처럼 보인다 → 뺀다(이슈 #16)
+      FilterPattern: '{ $.sc-status = "5*" && $.x-edge-detailed-result-type != "InvalidRequestMethod" }'
       MetricTransformations:
         - MetricNamespace: pnu-web
           MetricName: CloudFront5xx
