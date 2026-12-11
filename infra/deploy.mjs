@@ -4,9 +4,13 @@
  * 이어서 us-east-1에 CloudFront 접근 로그 스택(infra/cf-logs.yaml, pnu-web-cf-logs)을 배포한다.
  *
  * 사용:
- *   node infra/deploy.mjs <lambda zip 경로> [--certificate-arn arn:...] [--param Key=Value ...] [--plan | --preview]
- *   --plan     계정·버킷·인증서·함수 코드 크기만 확인
+ *   node infra/deploy.mjs <lambda zip 경로> [--certificate-arn arn:...] [--param Key=Value ...]
+ *                         [--exempt-ip add:<IP> | --exempt-ip remove:<IP> ...] [--plan | --preview]
+ *   --plan     계정·버킷·인증서·함수 코드 크기(·차단 예외 IP 개수)만 확인
  *   --preview  CloudFormation 변경 목록만 만들어 보여 주고 지운다(적용 안 함)
+ *   --exempt-ip add:<IP> / remove:<IP>  차단 예외 IP(GuardExemptIps, 이슈 #17)를 하나씩 더하고 뺀다(여러 번).
+ *              파라미터가 NoEcho라 차단 갱신 Lambda(pnu-web-guard)의 EXEMPT_IPS에서 현재 목록을 읽어 합친다.
+ *              --param GuardExemptIps=...(목록 통째로 바꾸기)와 함께 쓸 수 없다. 콘솔에는 개수만 찍는다.
  * 환경변수:
  *   AWS_CLI       aws 실행 파일 경로 (기본 "aws")
  *   BUDGET_EMAIL  예산 알림 이메일 (저장소에 넣지 않으려고 환경변수로만 받는다)
@@ -20,6 +24,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { applyExemptOps, parseCurrentList, parseExemptArgs, summarize } from './exempt-ips.mjs';
 
 const args = process.argv.slice(2);
 // 첫 인자가 zip 경로 (--certificate-arn 값이 zip으로 잘못 잡히지 않게)
@@ -57,6 +62,18 @@ for (const p of allParams) {
   }
 }
 const extraParams = allParams.filter((p) => ALLOWED_PARAMS.has(p.split('=')[0] ?? ''));
+// --exempt-ip add:<IP> / remove:<IP> (여러 번): 차단 예외 IP를 하나씩(이슈 #17). 현재 목록은 아래에서 Lambda에서 읽는다
+let exemptOps;
+try {
+  exemptOps = parseExemptArgs(args);
+} catch (e) {
+  console.error(e.message);
+  process.exit(2);
+}
+if (exemptOps.length && extraParams.some((p) => p.startsWith('GuardExemptIps='))) {
+  console.error('--exempt-ip와 --param GuardExemptIps=를 함께 줄 수 없습니다(--param은 목록 전체를 바꿀 때만)');
+  process.exit(2);
+}
 const cfLogsParams = allParams.filter((p) => CF_LOGS_PARAMS.has(p.split('=')[0] ?? ''));
 // biome-ignore lint/suspicious/noUndeclaredEnvVars: turbo 태스크가 아닌 배포 스크립트
 const aws = process.env.AWS_CLI || 'aws';
@@ -104,7 +121,10 @@ function buildTemplate() {
 }
 
 if (!zip) {
-  console.error('사용: node infra/deploy.mjs <lambda zip> [--certificate-arn arn] [--plan]');
+  console.error(
+    '사용: node infra/deploy.mjs <lambda zip> [--certificate-arn arn] [--param Key=Value ...] ' +
+      '[--exempt-ip add:<IP> | --exempt-ip remove:<IP> ...] [--plan | --preview]',
+  );
   process.exit(2);
 }
 // biome-ignore lint/suspicious/noUndeclaredEnvVars: turbo 태스크가 아닌 배포 스크립트
@@ -115,12 +135,20 @@ if (!email) {
 }
 
 function run(argv, opts = {}) {
-  return execFileSync(aws, [...argv, '--region', opts.region ?? region], {
-    encoding: 'utf8',
-    // Windows에서 AWS CLI가 템플릿(한글 주석)을 CP949로 읽다 실패하지 않게
-    env: { ...process.env, AWS_CLI_FILE_ENCODING: 'UTF-8' },
-    stdio: opts.inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'],
-  });
+  try {
+    return execFileSync(aws, [...argv, '--region', opts.region ?? region], {
+      encoding: 'utf8',
+      // Windows에서 AWS CLI가 템플릿(한글 주석)을 CP949로 읽다 실패하지 않게
+      env: { ...process.env, AWS_CLI_FILE_ENCODING: 'UTF-8' },
+      stdio: opts.inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (e) {
+    // 실패 메시지("Command failed: aws ...")에 명령 인자가 그대로 들어가므로 예외 IP 값을 가린다
+    const hide = (s) => (typeof s === 'string' ? s.replace(/GuardExemptIps=\S*/g, 'GuardExemptIps=***') : s);
+    e.message = hide(e.message);
+    e.stack = hide(e.stack);
+    throw e;
+  }
 }
 function tryRun(argv, opts) {
   try {
@@ -150,6 +178,29 @@ const key = `lambda/pnu-web-${hash}.zip`;
 console.log(`계정 ${account}, 리전 ${region}, 스택 ${stack}`);
 console.log(`버킷 ${bucket}, 코드 ${key} (${(body.length / 1024 / 1024).toFixed(1)} MB)`);
 console.log(`인증서 ${certArn}`);
+
+// 차단 예외 IP(이슈 #17): 차단 갱신 Lambda의 EXEMPT_IPS(현재 목록)에 add/remove를 적용해 파라미터로만 넘긴다
+if (exemptOps.length) {
+  const got = tryRun([
+    'lambda',
+    'get-function-configuration',
+    '--function-name',
+    'pnu-web-guard',
+    '--query',
+    'Environment.Variables.EXEMPT_IPS',
+    '--output',
+    'text',
+  ]);
+  // 함수가 아직 없으면 빈 목록에서 시작. 다른 실패(권한 등)는 목록을 날리지 않게 멈춘다
+  if (!got.ok && !/ResourceNotFoundException/.test(got.out)) {
+    console.error(`차단 갱신 Lambda에서 현재 예외 목록을 읽지 못했습니다:\n${got.out.trim()}`);
+    process.exit(1);
+  }
+  const merged = applyExemptOps(parseCurrentList(got.ok ? got.out : ''), exemptOps);
+  console.log(summarize(merged));
+  extraParams.push(`GuardExemptIps=${merged.list.join(',')}`);
+}
+
 const template = buildTemplate();
 process.on('exit', template.cleanup);
 if (planOnly) {
