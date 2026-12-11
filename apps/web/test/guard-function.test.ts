@@ -20,6 +20,14 @@ const updater = createRequire(import.meta.url)('../cloudfront/guard-updater.cjs'
     max: number,
   ): Record<string, number>;
   offenderQuery(maxRequests: number, maxErrors: number): string;
+  edgeQuery(maxRejects: number): string;
+  exemptSet(v: string | undefined): Set<string>;
+  pickOffenders(
+    rows: { ip?: string }[],
+    edgeRows: { 'c-ip'?: string }[],
+    edgeDryRun: boolean,
+    exempt: Set<string>,
+  ): string[];
 };
 
 const CHROME =
@@ -132,5 +140,23 @@ describe('차단 갱신 Lambda 로직', () => {
     expect(q).toContain('filter n >= 300 or err >= 50');
     expect(() => updater.offenderQuery('1; drop' as unknown as number, 2)).toThrow();
     expect(() => updater.offenderQuery(0, 2)).toThrow();
+  });
+
+  it('앞단 거절 질의(#17): 문지기 거절·허용 안 된 메서드만 세고 robots.txt(200)는 빼며, 기준값은 숫자로만', () => {
+    const q = updater.edgeQuery(8);
+    expect(q).toContain('`x-edge-result-type` = "FunctionGeneratedResponse" and `sc-status` != "200"');
+    expect(q).toContain('`x-edge-detailed-result-type` = "InvalidRequestMethod"');
+    expect(q).toContain('filter rej >= 8');
+    expect(() => updater.edgeQuery('1 or 1' as unknown as number)).toThrow();
+  });
+
+  it('막을 IP: 두 기준을 합치고, 앞단 기준은 기록만일 때 빼며, 예외 IP는 언제나 뺀다 (#17)', () => {
+    const rows = [{ ip: '203.0.113.1' }, { ip: '198.51.100.7' }];
+    const edge = [{ 'c-ip': '203.0.113.1' }, { 'c-ip': '203.0.113.2' }, { 'c-ip': '198.51.100.7' }];
+    const exempt = updater.exemptSet(' 198.51.100.7 , ');
+    expect([...exempt]).toEqual(['198.51.100.7']);
+    expect(updater.exemptSet(undefined).size).toBe(0);
+    expect(updater.pickOffenders(rows, edge, false, exempt).sort()).toEqual(['203.0.113.1', '203.0.113.2']);
+    expect(updater.pickOffenders(rows, edge, true, exempt)).toEqual(['203.0.113.1']);
   });
 });

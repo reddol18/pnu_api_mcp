@@ -52,11 +52,12 @@ infra           AWS 배포: template.yaml(CloudFormation), deploy.mjs, run.sh. z
 - IP별(거절 포함): ``stats count(*) as n, sum(`sc-status` like /^[45]/) as err by `c-ip` | sort n desc | limit 20``
 - CloudFront 단계 5xx 원인: ``filter `sc-status` >= 500 | stats count(*) as n by `x-edge-detailed-result-type`, `cs-uri-stem` ``
 
-## 의심 접속 차단 (이슈 #8)
+## 의심 접속 차단 (이슈 #8·#17)
 
 - **문지기 CloudFront Function `pnu-web-guard`**(`apps/web/cloudfront/guard.js`)가 기본 동작(페이지·API) 앞에서 `/`·`/api/analyze`와 GET·HEAD만 통과시키고 나머지는 Lambda 호출 없이 404·405로 끝낸다. **페이지·API 경로를 새로 만들면 `ALLOWED`에 넣는다.**
-- **차단 갱신 Lambda `pnu-web-guard`**(`apps/web/cloudfront/guard-updater.cjs`, 10분마다)가 요청 로그에서 기준을 넘은 IP를 문지기 함수의 `BLOCKED` 줄에 넣어 다시 게시한다(403, `GuardBlockHours` 뒤 자동 해제). 결과는 `/aws/lambda/pnu-web-guard` 로그의 `{"guard":"checked|dry-run|published",...}`.
+- **차단 갱신 Lambda `pnu-web-guard`**(`apps/web/cloudfront/guard-updater.cjs`, 10분마다)가 두 로그 — 웹 Lambda 요청 로그(`/aws/lambda/pnu-web`)와 CloudFront 접근 로그(`pnu-web-cloudfront-access`, us-east-1) — 에서 기준을 넘은 IP를 문지기 함수의 `BLOCKED` 줄에 넣어 다시 게시한다(403, `GuardBlockHours` 뒤 자동 해제). 결과는 `/aws/lambda/pnu-web-guard` 로그의 `{"guard":"checked|dry-run|published",...}`(`offenders`는 요청 로그, `edge`는 앞단 거절에서 걸린 IP).
 - 기준값(`GuardMaxRequests`·`GuardMaxErrors`)은 저장소에 적지 않고 배포 때 `--param`으로만 준다(스택에 남는다). 1주일 dry-run(오탐 0) 뒤 2026-12-02부터 `GuardDryRun=false`(실제 차단). 기록만 하려면 `--param GuardDryRun=true`.
+- **앞단 거절(#17):** CloudFront 접근 로그에서 IP별로 문지기가 200이 아닌 응답으로 끝낸 요청 + 허용 안 된 메서드 거절(`InvalidRequestMethod`)을 센다(`/robots.txt`는 200이라 안 센다). `GuardMaxEdgeRejects`(기준)·`GuardEdgeDryRun`·`GuardExemptIps`(개발자 IP, 쉼표 구분, 어느 기준이든 막지 않음)는 `--param`으로만 주고 값은 저장소에 적지 않는다. 처음엔 `GuardEdgeDryRun=true`로 기록만 하고 결과 로그의 `"edge"` 필드로 오탐을 본 뒤 `false`로 바꾼다. 개발자 IP가 바뀌면 `--param GuardExemptIps=...`로 다시 준다.
 - **잘못 막혔을 때:** `aws cloudfront get-function --name pnu-web-guard --stage DEVELOPMENT <파일>`로 받아 `var BLOCKED = {...};` 줄에서 그 IP를 빼고, `describe-function`의 ETag로 `update-function --if-match <ETag> --function-config Comment=…,Runtime=cloudfront-js-2.0 --function-code fileb://<파일>` → 새 ETag로 `publish-function`. 기준값이 너무 낮으면 다음 갱신에 다시 걸리니 `--param`으로 기준값부터 올린다.
 - guard.js를 고쳐 배포하면 차단 목록이 비고 다음 갱신에서 다시 채워진다.
 - **크롤러 정책(#10):** 주요 회사(Google·Microsoft·네이버·카카오·Apple·OpenAI·Anthropic)의 검색·AI 크롤러만 `/` 허용, 조회(`/api/`)는 어떤 크롤러도 안 된다. `/robots.txt`는 문지기가 바로 돌려준다(`CRAWLER_TOKENS`). 목록 밖 자칭 크롤러(`…bot/`, `+http://…` 꼴 User-Agent)는 403. 크롤러를 더 허용하려면 `CRAWLER_TOKENS`와 `MAJOR_CRAWLER`를 함께 고친다. 외부 가동 확인(UptimeRobot, #12)은 `UPTIME_MONITOR`로 `/`만 통과.

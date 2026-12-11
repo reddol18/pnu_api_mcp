@@ -1,9 +1,12 @@
-// 차단 갱신 Lambda pnu-web-guard (이슈 #8). EventBridge가 10분마다 부른다.
-// 요청 로그(/aws/lambda/pnu-web, {"log":"access",...})에서 최근 WINDOW_MINUTES분 동안 요청 수·4xx/5xx 수가
-// 기준을 넘은 IP를 찾아 문지기 CloudFront Function(guard.js)의 BLOCKED 줄에 넣고 다시 게시한다.
+// 차단 갱신 Lambda pnu-web-guard (이슈 #8·#17). EventBridge가 10분마다 부른다.
+// 최근 WINDOW_MINUTES분 동안
+//  (1) 요청 로그(/aws/lambda/pnu-web, {"log":"access",...})에서 요청 수·4xx/5xx 수가 기준을 넘은 IP
+//  (2) CloudFront 접근 로그(us-east-1)에서 앞단 거절(문지기 404·405·403, 허용 안 된 메서드) 수가 기준을 넘은 IP
+// 를 찾아 문지기 CloudFront Function(guard.js)의 BLOCKED 줄에 넣고 다시 게시한다.
 // 차단은 BLOCK_HOURS 뒤 저절로 풀린다(함수가 시각을 보고, 다음 갱신 때 목록에서도 뺀다).
-// DRY_RUN=true면 무엇을 막을지 로그만 남긴다.
-// 기준값은 스택 파라미터로만 준다(공개 저장소에 적지 않는다). deploy.mjs가 주석 줄을 빼고 템플릿에 끼워 넣는다.
+// DRY_RUN=true면 무엇을 막을지 로그만 남긴다. EDGE_DRY_RUN=true면 (2)만 기록하고 막지 않는다.
+// EXEMPT_IPS(쉼표 구분, 개발자 IP)는 어느 쪽 기준을 넘어도 막지 않는다.
+// 기준값·예외 IP는 스택 파라미터로만 준다(공개 저장소에 적지 않는다). deploy.mjs가 주석 줄을 빼고 템플릿에 끼워 넣는다.
 
 const BLOCKED_LINE = /^var BLOCKED = (\{.*\});$/m;
 // CloudFront Function 코드 크기 상한(바이트)
@@ -35,31 +38,49 @@ function nextBlocked(current, offenders, now, blockSec, max) {
   );
 }
 
+function num(v) {
+  if (!Number.isInteger(Number(v)) || Number(v) < 1) throw new Error(`기준값은 1 이상 정수여야 한다: ${v}`);
+  return Number(v);
+}
+
 function offenderQuery(maxRequests, maxErrors) {
-  for (const v of [maxRequests, maxErrors]) {
-    if (!Number.isInteger(Number(v)) || Number(v) < 1) throw new Error(`기준값은 1 이상 정수여야 한다: ${v}`);
-  }
   return [
     'filter log = "access" and ispresent(ip) and ip != "127.0.0.1"',
     'stats count(*) as n, sum(s >= 400) as err by ip',
-    `filter n >= ${Number(maxRequests)} or err >= ${Number(maxErrors)}`,
+    `filter n >= ${num(maxRequests)} or err >= ${num(maxErrors)}`,
     'limit 200',
   ].join(' | ');
 }
 
-async function handler() {
-  const logs = require('@aws-sdk/client-cloudwatch-logs');
-  const cf = require('@aws-sdk/client-cloudfront');
-  const env = process.env;
-  const now = Math.floor(Date.now() / 1000);
-  const lc = new logs.CloudWatchLogsClient({});
+// 필드 값이 모두 문자열이다. robots.txt(문지기가 200으로 직접 응답)는 세지 않는다
+function edgeQuery(maxRejects) {
+  return [
+    'filter (`x-edge-result-type` = "FunctionGeneratedResponse" and `sc-status` != "200") or `x-edge-detailed-result-type` = "InvalidRequestMethod"',
+    'stats count(*) as rej by `c-ip`',
+    `filter rej >= ${num(maxRejects)}`,
+    'limit 200',
+  ].join(' | ');
+}
+
+function exemptSet(v) {
+  return new Set(
+    String(v ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+}
+
+// 막을 IP: 요청 로그 기준 + (기록만이 아니면) 앞단 거절 기준, 예외 IP는 뺀다
+function pickOffenders(rows, edgeRows, edgeDryRun, exempt) {
+  const edge = edgeDryRun ? [] : edgeRows.map((r) => r['c-ip']);
+  return [...new Set([...rows.map((r) => r.ip), ...edge])].filter((ip) => ip && !exempt.has(ip));
+}
+
+async function runQuery(logs, region, group, queryString, now, minutes) {
+  const lc = new logs.CloudWatchLogsClient(region ? { region } : {});
   const { queryId } = await lc.send(
-    new logs.StartQueryCommand({
-      logGroupName: env.LOG_GROUP,
-      startTime: now - Number(env.WINDOW_MINUTES) * 60,
-      endTime: now,
-      queryString: offenderQuery(env.MAX_REQUESTS, env.MAX_ERRORS),
-    }),
+    new logs.StartQueryCommand({ logGroupName: group, startTime: now - minutes * 60, endTime: now, queryString }),
   );
   let res;
   for (let i = 0; i < 40; i++) {
@@ -67,9 +88,20 @@ async function handler() {
     res = await lc.send(new logs.GetQueryResultsCommand({ queryId }));
     if (!['Scheduled', 'Running'].includes(res.status)) break;
   }
-  if (res?.status !== 'Complete') throw new Error(`Logs Insights 질의 실패: ${res?.status}`);
-  const rows = res.results.map((r) => Object.fromEntries(r.map((f) => [f.field, f.value])));
-  const offenders = rows.map((r) => r.ip).filter(Boolean);
+  if (res?.status !== 'Complete') throw new Error(`Logs Insights 질의 실패(${group}): ${res?.status}`);
+  return res.results.map((r) => Object.fromEntries(r.map((f) => [f.field, f.value])));
+}
+
+async function handler() {
+  const logs = require('@aws-sdk/client-cloudwatch-logs');
+  const cf = require('@aws-sdk/client-cloudfront');
+  const env = process.env;
+  const now = Math.floor(Date.now() / 1000);
+  const win = Number(env.WINDOW_MINUTES);
+  const exempt = exemptSet(env.EXEMPT_IPS);
+  const rows = await runQuery(logs, null, env.LOG_GROUP, offenderQuery(env.MAX_REQUESTS, env.MAX_ERRORS), now, win);
+  const edgeRows = await runQuery(logs, 'us-east-1', env.EDGE_LOG_GROUP, edgeQuery(env.MAX_EDGE_REJECTS), now, win);
+  const offenders = pickOffenders(rows, edgeRows, env.EDGE_DRY_RUN === 'true', exempt);
 
   const c = new cf.CloudFrontClient({ region: 'us-east-1' });
   const name = env.GUARD_FUNCTION;
@@ -85,7 +117,14 @@ async function handler() {
   }
   const added = Object.keys(next).filter((ip) => !(ip in current));
   const removed = Object.keys(current).filter((ip) => !(ip in next));
-  const summary = { guard: 'checked', offenders: rows, blocked: Object.keys(next).length, added, removed };
+  const summary = {
+    guard: 'checked',
+    offenders: rows,
+    edge: edgeRows,
+    blocked: Object.keys(next).length,
+    added,
+    removed,
+  };
   if (sortedJson(next) === sortedJson(current)) return console.log(JSON.stringify(summary));
   if (env.DRY_RUN === 'true') return console.log(JSON.stringify({ ...summary, guard: 'dry-run' }));
 
@@ -101,4 +140,13 @@ async function handler() {
   console.log(JSON.stringify({ ...summary, guard: 'published' }));
 }
 
-module.exports = { handler, parseBlocked, writeBlocked, nextBlocked, offenderQuery };
+module.exports = {
+  handler,
+  parseBlocked,
+  writeBlocked,
+  nextBlocked,
+  offenderQuery,
+  edgeQuery,
+  exemptSet,
+  pickOffenders,
+};

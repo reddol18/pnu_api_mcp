@@ -41,6 +41,10 @@ const ALLOWED_PARAMS = new Set([
   'GuardWindowMinutes',
   'GuardBlockHours',
   'GuardDryRun',
+  // 앞단 거절도 세기(이슈 #17). 기준값·예외 IP는 처음 한 번만 주면 스택에 남는다
+  'GuardMaxEdgeRejects',
+  'GuardEdgeDryRun',
+  'GuardExemptIps',
 ]);
 // us-east-1 접근 로그·5xx 경보 스택(infra/cf-logs.yaml)으로 가는 파라미터(이슈 #15, #11)
 const CF_LOGS_PARAMS = new Set(['RetentionDays', 'Alert5xxThreshold']);
@@ -65,7 +69,8 @@ const cloudfrontDir = path.join(import.meta.dirname, '../apps/web/cloudfront');
 const INLINE_CODE = {
   __TILES_FUNCTION_CODE__: { file: 'tiles.js', limit: 10240, label: 'CloudFront Function(타일)' },
   __GUARD_FUNCTION_CODE__: { file: 'guard.js', limit: 10240, label: 'CloudFront Function(문지기)' },
-  __GUARD_UPDATER_CODE__: { file: 'guard-updater.cjs', limit: 4096, label: '차단 갱신 Lambda(인라인)' },
+  // 인라인 ZipFile 상한은 zip 4MB(CloudFormation 문서, 2026-12 확인). 예전에 적어 둔 4096은 근거가 없어 넉넉히 둔다(#17)
+  __GUARD_UPDATER_CODE__: { file: 'guard-updater.cjs', limit: 32768, label: '차단 갱신 Lambda(인라인)' },
 };
 
 /**

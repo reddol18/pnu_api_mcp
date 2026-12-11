@@ -72,6 +72,21 @@ Parameters:
     Default: "true"
     AllowedValues: ["true", "false"]
     Description: true면 막지 않고 무엇을 막을지 로그만 남긴다(처음 며칠)
+  # 앞단 거절도 센다(이슈 #17). CloudFront 접근 로그(us-east-1, 스택 pnu-web-cf-logs)를 본다.
+  GuardMaxEdgeRejects:
+    Type: Number
+    MinValue: 1
+    Description: GuardWindowMinutes 동안 IP 하나가 CloudFront 단계에서 거절(문지기 404·405·403, 허용 안 된 메서드)된 수가 이 수 이상이면 차단
+  GuardEdgeDryRun:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: true면 앞단 거절 기준에 걸린 IP는 기록만 하고 막지 않는다(처음 며칠)
+  GuardExemptIps:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: 어느 기준을 넘어도 막지 않을 IP(쉼표 구분, 개발자 IP). 저장소에 적지 않고 --param으로만 준다
 
 Resources:
   LogGroup:
@@ -514,7 +529,9 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: logs:StartQuery
-                Resource: !GetAtt LogGroup.Arn
+                Resource:
+                  - !GetAtt LogGroup.Arn
+                  - !Sub arn:aws:logs:us-east-1:${AWS::AccountId}:log-group:pnu-web-cloudfront-access:*
               - Effect: Allow
                 Action: logs:GetQueryResults
                 Resource: "*"
@@ -551,6 +568,10 @@ Resources:
           BLOCK_HOURS: !Ref GuardBlockHours
           DRY_RUN: !Ref GuardDryRun
           MAX_ENTRIES: "120"
+          EDGE_LOG_GROUP: pnu-web-cloudfront-access
+          MAX_EDGE_REJECTS: !Ref GuardMaxEdgeRejects
+          EDGE_DRY_RUN: !Ref GuardEdgeDryRun
+          EXEMPT_IPS: !Ref GuardExemptIps
       Code:
         # deploy.mjs가 apps/web/cloudfront/guard-updater.cjs 내용으로 바꿔 넣는다
         ZipFile: __GUARD_UPDATER_CODE__
