@@ -38,7 +38,7 @@ infra           AWS 배포: template.yaml(CloudFormation), deploy.mjs, run.sh. z
 
 ## 요청 통계 (CloudWatch Logs Insights, 로그 그룹 `/aws/lambda/pnu-web`, 7일 보관)
 
-웹 Lambda가 요청마다 `{"log":"access","m","p","s","ms","ip","ua"}` 한 줄을 남긴다(`infra/access-log.cjs`, 쿼리 문자열은 남기지 않는다). CloudFront 캐시에서 끝난 요청(정적 파일·타일)은 Lambda에 오지 않아 여기 없다.
+웹 Lambda가 요청마다 `{"log":"access","m","p","s","ms","ip","ua"}` 한 줄을 남긴다(`infra/access-log.cjs`, 쿼리 문자열은 남기지 않는다). CloudFront 캐시에서 끝난 요청(정적 파일·타일)은 Lambda에 오지 않아 여기 없다. 콜드 스타트마다 Lambda Web Adapter의 readiness check(내부 `GET /`, ua 없음)가 한 줄씩 `ip` 없이(`null`) 남는다(이슈 #18). 이 수정 배포 전 로그에는 `ip=127.0.0.1`로 남아 있으니 통계에서 `ip != "127.0.0.1"`로 뺀다(이제는 `isPresent(ip)`로 거른다).
 
 - 경로·응답 코드별: `filter log="access" | stats count(*) as n, avg(ms) as avgMs by p, s | sort n desc | limit 30`
 - IP별(스캐너 찾기): `filter log="access" | stats count(*) as n, sum(s>=400) as err by ip | sort n desc | limit 20`
