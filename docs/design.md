@@ -381,7 +381,8 @@ pnu_api/
      - Windows AWS CLI는 템플릿을 CP949로 읽어 한글 주석에서 실패 → `AWS_CLI_FILE_ENCODING=UTF-8`.
    - **배포 결과(2026-11-25):** 스택 `pnu-web`, CloudFront `E3BARCV2I0L8QQ` = `d2pg5onr26vn0x.cloudfront.net`. 페이지·API(실제 키) 동작, 함수 URL 직접 호출은 403. zip 14.6MB(풀면 47.9MB). 가비아 `pnu` CNAME → `d2pg5onr26vn0x.cloudfront.net` 추가 후 **`https://pnu.reddol18.pe.kr` 동작 확인**(HTTPS 200, http→https 301, API 정상). Lambda 동시 실행 한도 1000. 원래 항목: Next.js 화면(지도에 필지·건물 겹쳐 표시) + Lambda 배포
 9. [x] 블로그 글 — 계획한 두 편(① 건물과 필지가 1:1이 아닐 때 ② MCP 서버로 만들기)을 **한 편으로** 묶어 끝냈다(사용자 결정, 2026-11-25): https://reddol18.pe.kr/pnu-api-mcp . 기존 `/make-pnu-code`, `/land-use-api`에서 링크.
-10. [ ] **← 다음 작업.** 운영 정리: 자동 차단 dry-run 기록을 보고 `GuardDryRun=false` 결정(이슈 #8), 크롤러 미확인 토큰 확인(#10), 5xx 경보(#11), 외부 가동 확인(#12). 그다음 §8(2단계).
+10. [x] 운영 정리: 자동 차단 dry-run 기록을 보고 `GuardDryRun=false` 결정(2026-12-02부터 실제 차단, https://github.com/reddol18/pnu_api_mcp/issues/8), 크롤러 미확인 토큰 확인(bingbot 확인, Yeti·Daumoa는 실제 방문이 없어 미확인으로 두고 목록 유지, https://github.com/reddol18/pnu_api_mcp/issues/10), 5xx 경보(https://github.com/reddol18/pnu_api_mcp/issues/11), 외부 가동 확인(https://github.com/reddol18/pnu_api_mcp/issues/12). 이어서 CloudFront 접근 로그(https://github.com/reddol18/pnu_api_mcp/issues/15), 5xx 오탐 — 허용 안 된 메서드 거절 제외(https://github.com/reddol18/pnu_api_mcp/issues/16), 앞단 거절도 세는 차단·개발자 IP 예외(https://github.com/reddol18/pnu_api_mcp/issues/17, 운영에서 스캐너 자동 차단 확인).
+11. [ ] **← 다음 작업.** §8(2단계) 첫 항목: 땅 정보 카드(v0.1 범위). §8 참고.
 
 ## 8. 2단계 이후
 
