@@ -24,10 +24,10 @@ apps/web        Next.js 16. core만 호출(/api/analyze). 로컬 실행: pnpm --
 infra           AWS 배포: template.yaml(CloudFormation), deploy.mjs, run.sh. zip은 GitHub Actions build-lambda가 만든다
 ```
 
-## 배포 (AWS, 계정 루트로 aws login)
+## 배포 (AWS, IAM Identity Center 프로필 pnu-admin)
 
-- AWS CLI는 `F:\aws_cli\aws.exe`(PATH에 없음). `aws login`으로 로그인, 리전 `ap-northeast-2`.
-- 순서: main에 push → `build-lambda` 성공 → `gh run download <id> -n pnu-web-lambda -D <폴더>` → `$env:AWS_CLI='F:\aws_cli\aws.exe'; $env:BUDGET_EMAIL='…'; node infra/deploy.mjs <zip>`. 차단 예외 IP만 바꿀 때도 같은 명령에 `--exempt-ip add:<IP>`/`remove:<IP>`를 붙인다(아래 「의심 접속 차단」).
+- AWS CLI는 `F:\aws_cli\aws.exe`(PATH에 없음), 리전 `ap-northeast-2`. 인증은 IAM Identity Center(서울 리전 조직 인스턴스, 권한 세트 AdministratorAccess)의 CLI 프로필 `pnu-admin`(sso-session `pnu`). 로그인은 `F:\aws_cli\aws.exe sso login --profile pnu-admin`(브라우저+MFA, 세션 7일). 만료되면 `ExpiredToken`·SSO 토큰 만료 오류가 나니 다시 로그인한다. 모든 aws 명령과 `deploy.mjs` 전에 `$env:AWS_PROFILE='pnu-admin'`을 둔다(아래 명령 예시는 이 설정을 전제로 한다). 루트 계정은 평소에 쓰지 않는다.
+- 순서: main에 push → `build-lambda` 성공 → `gh run download <id> -n pnu-web-lambda -D <폴더>` → `$env:AWS_PROFILE='pnu-admin'; $env:AWS_CLI='F:\aws_cli\aws.exe'; $env:BUDGET_EMAIL='…'; node infra/deploy.mjs <zip>`. 차단 예외 IP만 바꿀 때도 같은 명령에 `--exempt-ip add:<IP>`/`remove:<IP>`를 붙인다(아래 「의심 접속 차단」).
 - AWS 리소스를 만들거나 바꾸는 명령은 실행 전에 무엇을 만드는지·비용을 사용자에게 보여 주고 확인받는다.
 - 파라미터 바꾸기: `--param MemorySize=512`, `--param ReservedConcurrency=100`, `--param KillSwitchGbSeconds=10000`. 주지 않으면 스택의 기존 값을 쓴다.
 - **차단 스위치가 내렸을 때(메일 "pnu-web-usage-kill-switch" ALARM):** 웹 함수의 예약 동시 실행이 0이라 모든 요청이 거절된다. 원인(로그·급증)을 먼저 보고, 되살리기는 `F:\aws_cli\aws.exe lambda put-function-concurrency --function-name pnu-web --reserved-concurrent-executions 100 --region ap-northeast-2` 또는 다시 배포(템플릿 값으로 돌아간다). 경보가 아직 ALARM이면 다음 5분 지표에서 다시 내려가지 않게 원인부터 막는다.
