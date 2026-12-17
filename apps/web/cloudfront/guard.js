@@ -14,6 +14,10 @@ var BLOCKED = {};
 
 var ALLOWED = { '/': true, '/api/analyze': true };
 
+// 브라우저가 페이지를 열 때 저절로 요청하는 아이콘(#19). 404로 두면 차단 갱신이 앞단 거절로 세어
+// 정상 사용자가 막힌다 → 본문 없는 204를 하루 캐시로 바로 돌려준다(Lambda 호출 없음)
+var BROWSER_ICONS = { '/favicon.ico': true, '/apple-touch-icon.png': true, '/apple-touch-icon-precomposed.png': true };
+
 // robots.txt 토큰. -Extended 두 개는 AI 학습 허용 여부만 정하는 토큰(실제 요청은 오지 않음)
 var CRAWLER_TOKENS = [
   'Googlebot',
@@ -67,6 +71,13 @@ function handler(event) {
         'cache-control': { value: 'public, max-age=86400' },
       },
       body: { encoding: 'text', data: ROBOTS_TXT },
+    };
+  }
+  if (BROWSER_ICONS[request.uri]) {
+    return {
+      statusCode: 204,
+      statusDescription: 'No Content',
+      headers: { 'cache-control': { value: 'public, max-age=86400' } },
     };
   }
   if (!ALLOWED[request.uri]) return reject(404, 'Not Found');

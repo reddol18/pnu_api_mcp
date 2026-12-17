@@ -45,12 +45,43 @@ describe('문지기 CloudFront Function', () => {
     expect(run(m, uri)).toMatchObject({ method: m, uri });
   });
 
-  it.each(['/.env', '/wp-login.php', '/.git/config', '/api/analyze/', '/admin', '/index.html', '/favicon.ico'])(
-    '없는 경로는 404: %s',
-    (uri) => {
-      expect(run('GET', uri)).toMatchObject({ statusCode: 404 });
-    },
-  );
+  it.each([
+    '/.env',
+    '/wp-login.php',
+    '/.git/config',
+    '/api/analyze/',
+    '/admin',
+    '/index.html',
+    '/favicon.png',
+    '/favicon.ico/',
+    '/apple-touch-icon-120x120.png',
+  ])('없는 경로는 404: %s', (uri) => {
+    expect(run('GET', uri)).toMatchObject({ statusCode: 404 });
+  });
+
+  it.each([
+    ['GET', '/favicon.ico'],
+    ['HEAD', '/favicon.ico'],
+    ['GET', '/apple-touch-icon.png'],
+    ['GET', '/apple-touch-icon-precomposed.png'],
+  ])('브라우저 자동 아이콘 요청은 Lambda로 넘기지 않고 204 + 하루 캐시 (#19): %s %s', (m, uri) => {
+    const r = run(m, uri);
+    expect(passed(r)).toBe(false);
+    expect(r).toMatchObject({ statusCode: 204, headers: { 'cache-control': { value: 'public, max-age=86400' } } });
+    expect((r as Res).body).toBeUndefined();
+  });
+
+  it('아이콘 경로도 허용 안 된 메서드는 405, 차단된 IP는 403 (robots.txt와 같은 순서)', () => {
+    expect(run('POST', '/favicon.ico')).toMatchObject({ statusCode: 405 });
+    const now = Math.floor(Date.now() / 1000);
+    const code = updater.writeBlocked(source, { '203.0.113.9': now + 3600 });
+    expect(run('GET', '/favicon.ico', '203.0.113.9', code)).toMatchObject({ statusCode: 403 });
+    expect(run('GET', '/robots.txt', '203.0.113.9', code)).toMatchObject({ statusCode: 403 });
+  });
+
+  it('CloudFront Function 코드 크기 상한(10KB) 안', () => {
+    expect(Buffer.byteLength(source)).toBeLessThan(10240);
+  });
 
   it.each(['POST', 'PUT', 'DELETE', 'OPTIONS'])('허용하지 않는 메서드는 405: %s', (m) => {
     expect(run(m, '/api/analyze')).toMatchObject({ statusCode: 405 });
@@ -144,10 +175,19 @@ describe('차단 갱신 Lambda 로직', () => {
 
   it('앞단 거절 질의(#17): 문지기 거절·허용 안 된 메서드만 세고 robots.txt(200)는 빼며, 기준값은 숫자로만', () => {
     const q = updater.edgeQuery(8);
-    expect(q).toContain('`x-edge-result-type` = "FunctionGeneratedResponse" and `sc-status` != "200"');
+    expect(q).toContain('`x-edge-result-type` = "FunctionGeneratedResponse" and `sc-status` not in ["200", "204"]');
     expect(q).toContain('`x-edge-detailed-result-type` = "InvalidRequestMethod"');
     expect(q).toContain('filter rej >= 8');
     expect(() => updater.edgeQuery('1 or 1' as unknown as number)).toThrow();
+  });
+
+  it('앞단 거절 질의(#19): 브라우저 자동 아이콘 경로는 세지 않는다', () => {
+    const q = updater.edgeQuery(8);
+    expect(q).toContain(
+      '`cs-uri-stem` not in ["/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"]',
+    );
+    // 아이콘 제외는 문지기 응답 쪽에만 걸린다(허용 안 된 메서드 거절은 경로와 관계없이 센다)
+    expect(q).toMatch(/not in \[[^\]]*apple-touch-icon-precomposed\.png"\]\) or `x-edge-detailed-result-type`/);
   });
 
   it('막을 IP: 두 기준을 합치고, 앞단 기준은 기록만일 때 빼며, 예외 IP는 언제나 뺀다 (#17)', () => {

@@ -52,10 +52,15 @@ function offenderQuery(maxRequests, maxErrors) {
   ].join(' | ');
 }
 
-// 필드 값이 모두 문자열이다. robots.txt(문지기가 200으로 직접 응답)는 세지 않는다
+// 브라우저 자동 아이콘 요청(#19): 문지기가 204로 바로 응답한다. 세지 않는다
+const BROWSER_ICON_PATHS = ['/favicon.ico', '/apple-touch-icon.png', '/apple-touch-icon-precomposed.png'];
+
+// 필드 값이 모두 문자열이다. 문지기가 바로 돌려주는 정상 응답(robots.txt 200, 아이콘 204)과
+// 아이콘 경로는 세지 않는다. 문지기 404·403·허용 안 된 메서드 거절만 센다
 function edgeQuery(maxRejects) {
+  const icons = BROWSER_ICON_PATHS.map((p) => `"${p}"`).join(', ');
   return [
-    'filter (`x-edge-result-type` = "FunctionGeneratedResponse" and `sc-status` != "200") or `x-edge-detailed-result-type` = "InvalidRequestMethod"',
+    `filter (\`x-edge-result-type\` = "FunctionGeneratedResponse" and \`sc-status\` not in ["200", "204"] and \`cs-uri-stem\` not in [${icons}]) or \`x-edge-detailed-result-type\` = "InvalidRequestMethod"`,
     'stats count(*) as rej by `c-ip`',
     `filter rej >= ${num(maxRejects)}`,
     'limit 200',
