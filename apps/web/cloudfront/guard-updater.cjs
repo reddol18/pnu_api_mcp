@@ -43,10 +43,12 @@ function num(v) {
   return Number(v);
 }
 
+// 소스맵(*.map) 404는 오류로 세지 않는다(#20): 배포물에 .map이 없는데 maplibre 파일의 sourceMappingURL 주석 때문에
+// 개발자 도구를 연 브라우저가 요청한다. 요청 수(n)에는 남겨 소스맵을 긁는 스캐너는 요청 수 기준으로 계속 걸린다
 function offenderQuery(maxRequests, maxErrors) {
   return [
     'filter log = "access" and ispresent(ip) and ip != "127.0.0.1"',
-    'stats count(*) as n, sum(s >= 400) as err by ip',
+    'stats count(*) as n, sum(s >= 400 and not (s = 404 and p like /\\.map$/)) as err by ip',
     `filter n >= ${num(maxRequests)} or err >= ${num(maxErrors)}`,
     'limit 200',
   ].join(' | ');

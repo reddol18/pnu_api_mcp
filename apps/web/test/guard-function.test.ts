@@ -173,6 +173,14 @@ describe('차단 갱신 Lambda 로직', () => {
     expect(() => updater.offenderQuery(0, 2)).toThrow();
   });
 
+  it('질의(#20): 소스맵(.map) 404는 오류 수에서 빼고 요청 수에는 남긴다', () => {
+    const q = updater.offenderQuery(300, 50);
+    expect(q).toContain('count(*) as n,');
+    expect(q).toContain('sum(s >= 400 and not (s = 404 and p like /\\.map$/)) as err by ip');
+    // 앞의 filter에서 .map 경로를 통째로 빼지 않는다(요청 수 기준은 그대로)
+    expect(q.split(' | ')[0]).not.toContain('.map');
+  });
+
   it('앞단 거절 질의(#17): 문지기 거절·허용 안 된 메서드만 세고 robots.txt(200)는 빼며, 기준값은 숫자로만', () => {
     const q = updater.edgeQuery(8);
     expect(q).toContain('`x-edge-result-type` = "FunctionGeneratedResponse" and `sc-status` not in ["200", "204"]');
