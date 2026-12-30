@@ -3,6 +3,9 @@
 //  (1) 요청 로그(/aws/lambda/pnu-web, {"log":"access",...})에서 요청 수·4xx/5xx 수가 기준을 넘은 IP
 //  (2) CloudFront 접근 로그(us-east-1)에서 앞단 거절(문지기 404·405·403, 허용 안 된 메서드) 수가 기준을 넘은 IP
 // 를 찾아 문지기 CloudFront Function(guard.js)의 BLOCKED 줄에 넣고 다시 게시한다.
+// 같은 목록을 타일 함수(tiles.js, TILES_FUNCTION)에도 게시한다(#23, 한 behavior에 viewer request 함수는 하나뿐).
+// 기준 목록은 문지기의 BLOCKED이고, 함수마다 자기 BLOCKED가 그와 다를 때만 다시 게시한다
+// → 한쪽만 실패하거나 한쪽만 다시 배포돼 비어도 다음 갱신에서 맞춰진다.
 // 차단은 BLOCK_HOURS 뒤 저절로 풀린다(함수가 시각을 보고, 다음 갱신 때 목록에서도 뺀다).
 // DRY_RUN=true면 무엇을 막을지 로그만 남긴다. EDGE_DRY_RUN=true면 (2)만 기록하고 막지 않는다.
 // EXEMPT_IPS(쉼표 구분, 개발자 IP)는 어느 쪽 기준을 넘어도 막지 않는다.
@@ -36,6 +39,24 @@ function nextBlocked(current, offenders, now, blockSec, max) {
       .sort((a, b) => b[1] - a[1])
       .slice(0, max),
   );
+}
+
+// fns: [{ name, code }], 첫 번째(문지기)의 BLOCKED가 기준. 모든 함수가 크기 상한 안에 들도록 항목 수를 줄이고,
+// BLOCKED가 next와 다른 함수만 updates로 돌려준다
+function planUpdates(fns, offenders, now, blockSec, maxEntries) {
+  const current = parseBlocked(fns[0].code);
+  const fits = (map) => fns.every((f) => Buffer.byteLength(writeBlocked(f.code, map)) <= CODE_LIMIT);
+  let max = maxEntries;
+  let next = nextBlocked(current, offenders, now, blockSec, max);
+  while (!fits(next) && max > 0) {
+    max = Math.floor(max * 0.8);
+    next = nextBlocked(current, offenders, now, blockSec, max);
+  }
+  const want = sortedJson(next);
+  const updates = fns
+    .filter((f) => sortedJson(parseBlocked(f.code)) !== want)
+    .map((f) => ({ name: f.name, code: writeBlocked(f.code, next) }));
+  return { current, next, updates };
 }
 
 function num(v) {
@@ -111,17 +132,21 @@ async function handler() {
   const offenders = pickOffenders(rows, edgeRows, env.EDGE_DRY_RUN === 'true', exempt);
 
   const c = new cf.CloudFrontClient({ region: 'us-east-1' });
-  const name = env.GUARD_FUNCTION;
-  const desc = await c.send(new cf.DescribeFunctionCommand({ Name: name, Stage: 'DEVELOPMENT' }));
-  const got = await c.send(new cf.GetFunctionCommand({ Name: name, Stage: 'DEVELOPMENT' }));
-  const code = Buffer.from(got.FunctionCode).toString('utf8');
-  const current = parseBlocked(code);
-  let max = Number(env.MAX_ENTRIES);
-  let next = nextBlocked(current, offenders, now, Number(env.BLOCK_HOURS) * 3600, max);
-  while (Buffer.byteLength(writeBlocked(code, next)) > CODE_LIMIT && max > 0) {
-    max = Math.floor(max * 0.8);
-    next = nextBlocked(current, offenders, now, Number(env.BLOCK_HOURS) * 3600, max);
+  // 문지기가 첫 번째(기준 목록). 타일 함수는 #23
+  const names = [env.GUARD_FUNCTION, env.TILES_FUNCTION].filter(Boolean);
+  const fns = [];
+  for (const name of names) {
+    const desc = await c.send(new cf.DescribeFunctionCommand({ Name: name, Stage: 'DEVELOPMENT' }));
+    const got = await c.send(new cf.GetFunctionCommand({ Name: name, Stage: 'DEVELOPMENT' }));
+    fns.push({ name, desc, code: Buffer.from(got.FunctionCode).toString('utf8') });
   }
+  const { current, next, updates } = planUpdates(
+    fns,
+    offenders,
+    now,
+    Number(env.BLOCK_HOURS) * 3600,
+    Number(env.MAX_ENTRIES),
+  );
   const added = Object.keys(next).filter((ip) => !(ip in current));
   const removed = Object.keys(current).filter((ip) => !(ip in next));
   const summary = {
@@ -131,20 +156,31 @@ async function handler() {
     blocked: Object.keys(next).length,
     added,
     removed,
+    functions: updates.map((u) => u.name),
   };
-  if (sortedJson(next) === sortedJson(current)) return console.log(JSON.stringify(summary));
+  if (!updates.length) return console.log(JSON.stringify(summary));
   if (env.DRY_RUN === 'true') return console.log(JSON.stringify({ ...summary, guard: 'dry-run' }));
 
-  const up = await c.send(
-    new cf.UpdateFunctionCommand({
-      Name: name,
-      IfMatch: desc.ETag,
-      FunctionConfig: desc.FunctionSummary.FunctionConfig,
-      FunctionCode: Buffer.from(writeBlocked(code, next)),
-    }),
-  );
-  await c.send(new cf.PublishFunctionCommand({ Name: name, IfMatch: up.ETag }));
-  console.log(JSON.stringify({ ...summary, guard: 'published' }));
+  // 하나가 실패해도 나머지는 게시하고, 실패는 끝에 던진다(다음 갱신에서 다시 맞춘다)
+  const failed = [];
+  for (const u of updates) {
+    const { desc } = fns.find((f) => f.name === u.name);
+    try {
+      const up = await c.send(
+        new cf.UpdateFunctionCommand({
+          Name: u.name,
+          IfMatch: desc.ETag,
+          FunctionConfig: desc.FunctionSummary.FunctionConfig,
+          FunctionCode: Buffer.from(u.code),
+        }),
+      );
+      await c.send(new cf.PublishFunctionCommand({ Name: u.name, IfMatch: up.ETag }));
+    } catch (e) {
+      failed.push({ name: u.name, error: String(e?.name ?? e) });
+    }
+  }
+  console.log(JSON.stringify({ ...summary, guard: 'published', failed }));
+  if (failed.length) throw new Error(`게시 실패: ${failed.map((f) => f.name).join(', ')}`);
 }
 
 module.exports = {
@@ -152,6 +188,7 @@ module.exports = {
   parseBlocked,
   writeBlocked,
   nextBlocked,
+  planUpdates,
   offenderQuery,
   edgeQuery,
   exemptSet,

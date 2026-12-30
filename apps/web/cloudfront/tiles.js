@@ -3,7 +3,13 @@
 // (/req/wmts/1.0.0/{key}/Base). 이 함수는 키를 모른다.
 // - 레벨 6~19만(Base 레벨, 명세). 브이월드는 범위 밖 요청에도 200 + XML 오류를 주므로 여기서 막는다.
 // - 한국 범위 밖 타일은 거절 → 우리 키로 다른 지역 타일을 긁어 가지 못하게.
+// - BLOCKED(이슈 #23): 문지기(guard.js)와 같은 자동 차단 목록(IP → 차단 끝 시각, epoch 초). 한 behavior의
+//   viewer request에는 함수를 하나만 걸 수 있어 문지기를 타일 경로에 같이 걸 수 없다 → 같은 목록을 여기에도 둔다.
+//   차단 갱신 Lambda(pnu-web-guard)가 문지기와 같은 내용으로 이 줄만 바꿔 다시 게시한다.
+//   이 줄의 모양(한 줄, var BLOCKED = {...};)을 바꾸지 말 것.
 // 모듈 문법(import/export)을 쓸 수 없는 런타임이다. 테스트는 이 파일을 그대로 읽어 handler를 꺼낸다.
+
+var BLOCKED = {};
 
 var MIN_Z = 6;
 var MAX_Z = 19;
@@ -32,6 +38,11 @@ function reject(status, text) {
 
 function handler(event) {
   var request = event.request;
+  // 차단 응답은 캐시하지 않는다(풀린 뒤 브라우저가 403을 들고 있지 않게)
+  var until = BLOCKED[event.viewer.ip];
+  if (until && until > Date.now() / 1000) {
+    return { statusCode: 403, statusDescription: 'Forbidden', headers: { 'cache-control': { value: 'no-store' } } };
+  }
   var m = /^\/tiles\/(\d{1,2})\/(\d{1,7})\/(\d{1,7})\.png$/.exec(request.uri);
   if (!m) return reject(404, 'Not Found');
   var z = Number(m[1]);

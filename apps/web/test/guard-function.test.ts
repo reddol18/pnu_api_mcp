@@ -19,6 +19,13 @@ const updater = createRequire(import.meta.url)('../cloudfront/guard-updater.cjs'
     blockSec: number,
     max: number,
   ): Record<string, number>;
+  planUpdates(
+    fns: { name: string; code: string }[],
+    offenders: string[],
+    now: number,
+    blockSec: number,
+    maxEntries: number,
+  ): { current: Record<string, number>; next: Record<string, number>; updates: { name: string; code: string }[] };
   offenderQuery(maxRequests: number, maxErrors: number): string;
   edgeQuery(maxRejects: number): string;
   exemptSet(v: string | undefined): Set<string>;
@@ -163,6 +170,78 @@ describe('차단 갱신 Lambda 로직', () => {
   it('상한을 넘으면 늦게 풀리는 것부터 남긴다', () => {
     const next = updater.nextBlocked({ a: 2000, b: 3000, c: 4000 }, [], 1000, 3600, 2);
     expect(Object.keys(next).sort()).toEqual(['b', 'c']);
+  });
+
+  describe('문지기·타일 두 함수에 같은 목록 게시 (#23)', () => {
+    const tiles = readFileSync(new URL('../cloudfront/tiles.js', import.meta.url), 'utf8');
+    const now = 1000;
+
+    it('새로 걸린 IP는 두 함수 모두에 게시하고, 다른 줄은 그대로 둔다', () => {
+      const plan = updater.planUpdates(
+        [
+          { name: 'pnu-web-guard', code: source },
+          { name: 'pnu-web-tiles', code: tiles },
+        ],
+        ['203.0.113.9'],
+        now,
+        3600,
+        120,
+      );
+      expect(plan.current).toEqual({});
+      expect(plan.next).toEqual({ '203.0.113.9': 4600 });
+      expect(plan.updates.map((u) => u.name)).toEqual(['pnu-web-guard', 'pnu-web-tiles']);
+      for (const u of plan.updates) expect(updater.parseBlocked(u.code)).toEqual({ '203.0.113.9': 4600 });
+      const tilesCode = plan.updates[1]?.code ?? '';
+      expect(tilesCode.replace(/^var BLOCKED = .*$/m, '')).toBe(tiles.replace(/^var BLOCKED = .*$/m, ''));
+    });
+
+    it('기준은 문지기 목록: 타일 함수만 비었으면(다시 배포·게시 실패) 타일 함수만 다시 게시한다', () => {
+      const guard = updater.writeBlocked(source, { '203.0.113.9': 5000 });
+      const plan = updater.planUpdates(
+        [
+          { name: 'pnu-web-guard', code: guard },
+          { name: 'pnu-web-tiles', code: tiles },
+        ],
+        [],
+        now,
+        3600,
+        120,
+      );
+      expect(plan.updates.map((u) => u.name)).toEqual(['pnu-web-tiles']);
+      expect(updater.parseBlocked(plan.updates[0]?.code ?? '')).toEqual({ '203.0.113.9': 5000 });
+    });
+
+    it('두 함수가 이미 같으면 아무것도 게시하지 않는다', () => {
+      const map = { '203.0.113.9': 5000 };
+      const plan = updater.planUpdates(
+        [
+          { name: 'pnu-web-guard', code: updater.writeBlocked(source, map) },
+          { name: 'pnu-web-tiles', code: updater.writeBlocked(tiles, map) },
+        ],
+        [],
+        now,
+        3600,
+        120,
+      );
+      expect(plan.updates).toEqual([]);
+    });
+
+    it('항목이 많아도 게시하는 모든 함수가 10KB 안에 든다', () => {
+      const many = Array.from({ length: 400 }, (_, i) => `2001:db8:${i.toString(16)}::${(i * 7).toString(16)}`);
+      const plan = updater.planUpdates(
+        [
+          { name: 'pnu-web-guard', code: source },
+          { name: 'pnu-web-tiles', code: tiles },
+        ],
+        many,
+        now,
+        3600,
+        400,
+      );
+      expect(Object.keys(plan.next).length).toBeGreaterThan(0);
+      expect(Object.keys(plan.next).length).toBeLessThan(400);
+      for (const u of plan.updates) expect(Buffer.byteLength(u.code)).toBeLessThanOrEqual(10240);
+    });
   });
 
   it('질의: 시작 확인 요청(127.0.0.1)을 빼고 기준값을 숫자로만 넣는다', () => {

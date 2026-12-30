@@ -240,9 +240,10 @@ Resources:
       Name: pnu-web-tiles
       AutoPublish: true
       FunctionConfig:
-        Comment: /tiles/{z}/{y}/{x}.png 검사(레벨 6~19, 한국 범위)와 주소 바꾸기
+        Comment: /tiles/{z}/{y}/{x}.png 검사(레벨 6~19, 한국 범위, 자동 차단 IP)와 주소 바꾸기
         Runtime: cloudfront-js-2.0
       # deploy.mjs가 apps/web/cloudfront/tiles.js 내용으로 바꿔 넣는다(코드 원본은 한 곳에만 둔다)
+      # 차단 목록(BLOCKED 줄)은 문지기와 같이 pnu-web-guard Lambda가 바꿔 게시한다(이슈 #23). 다시 배포하면 비고 다음 갱신에서 채워진다
       FunctionCode: __TILES_FUNCTION_CODE__
 
   # 기본 동작(페이지·API) 앞 문지기(이슈 #8): 없는 경로·메서드는 가장자리에서 거절, 자동 차단 IP는 403.
@@ -548,14 +549,17 @@ Resources:
                   - cloudfront:GetFunction
                   - cloudfront:UpdateFunction
                   - cloudfront:PublishFunction
-                Resource: !GetAtt GuardFunction.FunctionARN
+                # 타일 함수에도 같은 차단 목록을 게시한다(이슈 #23)
+                Resource:
+                  - !GetAtt GuardFunction.FunctionARN
+                  - !GetAtt TilesFunction.FunctionARN
 
   GuardUpdaterFunction:
     Type: AWS::Lambda::Function
     DependsOn: GuardLogGroup
     Properties:
       FunctionName: pnu-web-guard
-      Description: 요청 로그에서 기준을 넘은 IP를 찾아 CloudFront 문지기 함수의 차단 목록을 갱신한다
+      Description: 요청 로그에서 기준을 넘은 IP를 찾아 CloudFront 문지기·타일 함수의 차단 목록을 갱신한다
       Runtime: nodejs24.x
       Architectures: [x86_64]
       Handler: index.handler
@@ -569,6 +573,7 @@ Resources:
         Variables:
           LOG_GROUP: !Ref LogGroup
           GUARD_FUNCTION: pnu-web-guard
+          TILES_FUNCTION: pnu-web-tiles
           MAX_REQUESTS: !Ref GuardMaxRequests
           MAX_ERRORS: !Ref GuardMaxErrors
           WINDOW_MINUTES: !Ref GuardWindowMinutes
