@@ -300,6 +300,13 @@ Resources:
             DomainName: api.vworld.kr
             # WMTS: /req/wmts/1.0.0/{key}/Base/{z}/{y}/{x}.png (명세). 키는 CloudFront 설정 안에만 있고 브라우저로 나가지 않는다
             OriginPath: "/req/wmts/1.0.0/{{resolve:ssm:/pnu-web/VWORLD_KEY}}/Base"
+            # 원본 요청을 서울에서 내보낸다(이슈 #21): 해외 접속점(예: SFO)의 캐시 미스가 원본으로 바로 가면
+            # 브이월드가 1초 안에 끊어 502가 났다. Origin Shield를 켜면 모든 지역 캐시의 원본 요청이 서울을 거친다
+            # (CloudFront 개발자 가이드 "Use Amazon CloudFront Origin Shield"). 요금은 서울 이외 지역 캐시에서 온
+            # 요청 1만 건당 $0.009(South Korea), 같은 리전 요청은 건너뛰고 요금 없음
+            OriginShield:
+              Enabled: true
+              OriginShieldRegion: ap-northeast-2
             CustomOriginConfig:
               OriginProtocolPolicy: https-only
               OriginSSLProtocols: [TLSv1.2]
