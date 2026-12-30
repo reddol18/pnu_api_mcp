@@ -32,7 +32,8 @@ infra           AWS 배포: template.yaml(CloudFormation), deploy.mjs, run.sh. z
 - 파라미터 바꾸기: `--param MemorySize=512`, `--param ReservedConcurrency=100`, `--param KillSwitchGbSeconds=10000`. 주지 않으면 스택의 기존 값을 쓴다.
 - **차단 스위치가 내렸을 때(메일 "pnu-web-usage-kill-switch" ALARM):** 웹 함수의 예약 동시 실행이 0이라 모든 요청이 거절된다. 원인(로그·급증)을 먼저 보고, 되살리기는 `F:\aws_cli\aws.exe lambda put-function-concurrency --function-name pnu-web --reserved-concurrent-executions 100 --region ap-northeast-2` 또는 다시 배포(템플릿 값으로 돌아간다). 경보가 아직 ALARM이면 다음 5분 지표에서 다시 내려가지 않게 원인부터 막는다.
 
-- **5xx 경보 메일(`pnu-web-5xx`, us-east-1, 이슈 #11):** CloudFront 접근 로그에서 5분 동안 5xx가 `Alert5xxThreshold`(기본 5)건 이상이면 메일, 정상으로 돌아오면 다시 메일. 받으면 아래 「CloudFront 접근 로그」의 5xx 원인 질의부터 본다. 차단 스위치가 내리면(안내 페이지 503) 이 경보도 함께 울린다. 허용 안 된 메서드(POST 등) 거절도 안내 페이지 503으로 나가지만 `InvalidRequestMethod`라 세지 않는다(#16, 스캐너 POST 9건으로 오탐이 났었다). 기준 바꾸기 `--param Alert5xxThreshold=N`.
+- **5xx 경보 메일(`pnu-web-5xx`, us-east-1, 이슈 #11):** CloudFront 접근 로그에서 5분 동안 5xx가 `Alert5xxThreshold`(기본 5)건 이상이면 메일, 정상으로 돌아오면 다시 메일. 받으면 아래 「CloudFront 접근 로그」의 5xx 원인 질의부터 본다. 차단 스위치가 내리면(안내 페이지 503) 이 경보도 함께 울린다. 허용 안 된 메서드(POST 등) 거절도 안내 페이지 503으로 나가지만 `InvalidRequestMethod`라 세지 않는다(#16, 스캐너 POST 9건으로 오탐이 났었다). 기준 바꾸기 `--param Alert5xxThreshold=N`. 지도 타일(`/tiles/*`) 5xx는 이 경보에서 빠진다.
+  - **타일 5xx는 별도 경보 `pnu-web-tiles-5xx`(이슈 #22, "VWorld 타일 원본 오류"):** 5분 동안 `/tiles/*` 5xx가 `AlertTiles5xxThreshold`(기본 50)건 이상이면 같은 주제로 메일, 정상으로 돌아오면 다시 메일. 받으면 접속점부터 본다: ``filter `cs-uri-stem` like /^\/tiles\// and `sc-status` like /^5/ | parse `x-edge-location` /^(?<pop>[A-Z]+)/ | stats count(*) as n by pop, `x-edge-detailed-result-type` ``. ICN이 아닌 해외 접속점이면 브이월드의 국외 접속 제한 쪽이다(이슈 #21, 타일 원본에 Origin Shield 서울을 켰으니 다시 나면 Origin Shield가 서울 밖으로 돌았는지 본다). 기준 바꾸기 `--param AlertTiles5xxThreshold=N`.
 
 - **외부 가동 확인(이슈 #12):** UptimeRobot(무료, 사용자 계정)이 5분마다 `HEAD /`를 확인하고 실패하면 메일. 계정 정보는 여기 적지 않는다. 문지기의 `UPTIME_MONITOR` 예외가 없으면 403으로 "Down"이 된다.
 

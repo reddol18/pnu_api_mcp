@@ -51,8 +51,8 @@ const ALLOWED_PARAMS = new Set([
   'GuardEdgeDryRun',
   'GuardExemptIps',
 ]);
-// us-east-1 접근 로그·5xx 경보 스택(infra/cf-logs.yaml)으로 가는 파라미터(이슈 #15, #11)
-const CF_LOGS_PARAMS = new Set(['RetentionDays', 'Alert5xxThreshold']);
+// us-east-1 접근 로그·5xx 경보 스택(infra/cf-logs.yaml)으로 가는 파라미터(이슈 #15, #11, 타일 5xx #22)
+const CF_LOGS_PARAMS = new Set(['RetentionDays', 'Alert5xxThreshold', 'AlertTiles5xxThreshold']);
 const allParams = args.flatMap((a, i) => (a === '--param' && args[i + 1] ? [args[i + 1]] : []));
 for (const p of allParams) {
   const name = p.split('=')[0] ?? '';
