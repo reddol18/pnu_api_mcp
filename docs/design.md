@@ -206,7 +206,7 @@ packages/mcp               apps/web (Next.js)
 
 #### 배경지도 — 구현(2026-11-25): CloudFront가 브이월드에서 직접 (Lambda 안 거침)
 
-- 아래 「중계 계획」(Lambda 라우트)보다 싸고 빨라서 바꿨다. 브이월드를 CloudFront 원본으로 두고 키는 원본 경로(`/req/wmts/1.0.0/{{resolve:ssm:/pnu-web/VWORLD_KEY}}/Base`)에. `/tiles/*` 동작에 CloudFront Function(`apps/web/cloudfront/tiles.js`, cloudfront-js-2.0, viewer request)이 레벨 6~19·한국 범위(경도 124~132, 위도 32.9~39)를 검사하고 `/z/y/x.png`로 바꾼다. 캐시 정책 30일.
+- 아래 「중계 계획」(Lambda 라우트)보다 싸고 빨라서 바꿨다. 브이월드를 CloudFront 원본으로 두고 키는 원본 경로(`/req/wmts/1.0.0/{{resolve:ssm:/pnu-web/VWORLD_KEY}}/Base`)에. `/tiles/*` 동작에 CloudFront Function(`apps/web/cloudfront/tiles.js`, cloudfront-js-2.0, viewer request)이 레벨 6~19·한국 범위(경도 124~132, 위도 32.9~39)를 검사하고 `/z/y/x.png`로 바꾼다. 캐시 정책 30일. 범위 밖 타일은 204(본문 없음)로 답하고, 지도도 같은 범위(`apps/web/app/ui/tile-range.ts`)로 이동·확대를 묶는다(이슈 #24).
 - 비용: CloudFront Functions 월 200만 회 무료, 요청·전송은 CloudFront 무료 구간 → 검색 1회에 타일 약 50장으로 잡으면 월 약 4만 검색까지 0원. Lambda 콜드 스타트 없음.
 - 확인된 사실: 브이월드 타일은 `Cache-Control: max-age=259200`(3일). **범위 밖 레벨(5, 20)에도 HTTP 200 + `application/xml` 오류 본문**을 준다 → 함수에서 막지 않으면 오류가 타일로 캐시된다.
 - 배포 확인: 첫 요청 Miss 0.30초, 다음 Hit 0.08초. 도쿄 403, 레벨 5·형식 오류 404(함수가 응답, 원본까지 안 감). 배포된 페이지·API·정적 파일 9개에 키 없음.

@@ -12,6 +12,7 @@ import {
   setWorkerUrl,
 } from 'maplibre-gl';
 import { useEffect, useRef } from 'react';
+import { TILE_BOUNDS, TILE_MAX_ZOOM, TILE_MIN_ZOOM } from './tile-range';
 
 // MapLibre 6은 워커(maplibre-gl-worker.mjs)를 자기 파일 옆에서 찾는데, 번들러가 maplibre를 청크로 합치면
 // 그 자리에 워커가 없어 "Worker failed to load"가 나고 GeoJSON(필지·건물 외곽선)이 그려지지 않는다.
@@ -41,8 +42,10 @@ function styleOf(basemap: boolean): StyleSpecification {
         // MapLibre는 타일 주소에 절대 URL이 필요하다
         tiles: [`${window.location.origin}/tiles/{z}/{y}/{x}.png`],
         tileSize: 256,
-        minzoom: 6,
-        maxzoom: 19,
+        // 타일 함수가 통과시키는 범위 밖 타일은 요청하지 않는다(#24)
+        minzoom: TILE_MIN_ZOOM,
+        maxzoom: TILE_MAX_ZOOM,
+        bounds: TILE_BOUNDS,
         attribution: '© 브이월드',
       },
     },
@@ -82,7 +85,18 @@ export function MapView({ features, basemap }: { features: MapFeatures; basemap:
 
   useEffect(() => {
     if (!el.current) return;
-    const map = new MlMap({ container: el.current, style: styleOf(basemap), maxZoom: 20 });
+    // 이동·확대 범위를 타일 범위로 묶는다(#24): 한국 밖으로 끌거나 많이 축소해도 범위 밖 타일을 요청하지 않게
+    const [w, s, e, n] = TILE_BOUNDS;
+    const map = new MlMap({
+      container: el.current,
+      style: styleOf(basemap),
+      minZoom: TILE_MIN_ZOOM,
+      maxZoom: TILE_MAX_ZOOM,
+      maxBounds: [
+        [w, s],
+        [e, n],
+      ],
+    });
     map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
     map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-left');
 
@@ -148,7 +162,7 @@ export function MapView({ features, basemap }: { features: MapFeatures; basemap:
       });
       // 글자 라벨은 글꼴(glyphs) 서버가 따로 필요해 쓰지 않는다 — 클릭하면 팝업으로 이름을 보여 준다
       const b = bounds(features);
-      if (b) map.fitBounds(b, { padding: 40, maxZoom: 19, duration: 0 });
+      if (b) map.fitBounds(b, { padding: 40, maxZoom: TILE_MAX_ZOOM, duration: 0 });
     });
 
     const popup = new Popup({ closeButton: false, closeOnClick: true });

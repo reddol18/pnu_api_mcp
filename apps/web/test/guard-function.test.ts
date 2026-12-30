@@ -277,6 +277,15 @@ describe('차단 갱신 Lambda 로직', () => {
     expect(q).toMatch(/not in \[[^\]]*apple-touch-icon-precomposed\.png"\]\) or `x-edge-detailed-result-type`/);
   });
 
+  it('앞단 거절 질의(#24): 타일 함수의 범위 밖 204는 세지 않고, 차단 IP의 타일 403은 경로와 관계없이 센다', () => {
+    const q = updater.edgeQuery(8);
+    const first = q.split(' | ')[0];
+    // 204 제외는 함수가 만든 응답 전체에 걸린다(타일 함수 포함)
+    expect(first).toContain('`sc-status` not in ["200", "204"]');
+    // /tiles/ 경로를 통째로 빼지 않는다(403 no-store는 로그 필드로 범위 밖 403과 구분할 수 없어 204로 나눴다)
+    expect(first).not.toContain('/tiles');
+  });
+
   it('막을 IP: 두 기준을 합치고, 앞단 기준은 기록만일 때 빼며, 예외 IP는 언제나 뺀다 (#17)', () => {
     const rows = [{ ip: '203.0.113.1' }, { ip: '198.51.100.7' }];
     const edge = [{ 'c-ip': '203.0.113.1' }, { 'c-ip': '203.0.113.2' }, { 'c-ip': '198.51.100.7' }];

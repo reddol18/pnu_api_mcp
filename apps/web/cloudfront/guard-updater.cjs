@@ -78,7 +78,7 @@ function offenderQuery(maxRequests, maxErrors) {
 // 브라우저 자동 아이콘 요청(#19): 문지기가 204로 바로 응답한다. 세지 않는다
 const BROWSER_ICON_PATHS = ['/favicon.ico', '/apple-touch-icon.png', '/apple-touch-icon-precomposed.png'];
 
-// 필드 값이 모두 문자열이다. 문지기가 바로 돌려주는 정상 응답(robots.txt 200, 아이콘 204)과
+// 필드 값이 모두 문자열이다. 문지기가 바로 돌려주는 정상 응답(robots.txt 200, 아이콘 204)·타일 함수의 범위 밖 204(#24)와
 // 아이콘 경로는 세지 않는다. 문지기 404·403·허용 안 된 메서드 거절만 센다
 function edgeQuery(maxRejects) {
   const icons = BROWSER_ICON_PATHS.map((p) => `"${p}"`).join(', ');
